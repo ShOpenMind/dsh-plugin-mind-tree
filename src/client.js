@@ -1540,9 +1540,16 @@ function MindTreeBodyInner({ ctx, sessionId, signal, uiWorkspace }) {
     };
     if (attempt()) return;
     try {
-      const ref = ctx.sessions.retain({ sessionId: targetId }, { source: 'mind-tree.jump' });
+      // DSH 0.3.0-rc.1:retain(target) 的 target 是 SessionId | SubagentAddress(不再是 {sessionId});
+      // 历史加载在 SessionReference.ready → SessionBinding.session(ISession).loadThrough(seq) 上。
+      const sessions = ctx.sessions;
+      if (sessions == null || typeof sessions.retain !== 'function') {
+        retryLoop();
+        return;
+      }
+      const ref = sessions.retain(targetId, { source: 'mind-tree.jump' });
       Promise.resolve(ref.ready)
-        .then(() => Promise.resolve(ref.loadThrough(node.seq)))
+        .then((binding) => Promise.resolve(binding?.session?.loadThrough?.(node.seq)))
         .finally(() => {
           retryLoop();
           setTimeout(() => { try { ref.release(); } catch { /* 忽略 */ } }, 8000);
@@ -1558,13 +1565,16 @@ function MindTreeBodyInner({ ctx, sessionId, signal, uiWorkspace }) {
     const childId = node.sessionId;
     if (!childId) return;
     if (node.origin === 'subagent') {
-      const parentEdge = (data?.edges ?? []).find((e) => e.to === childId);
-      if (parentEdge?.from) {
-        try {
-          uiWorkspace.openSession({ parentSessionId: parentEdge.from, childSessionId: childId, mode: 'continuable' });
+      // DSH 0.3.0-rc.1:openSession(target) 的 target 是 SessionId | SubagentAddress,
+      // 旧的 {parentSessionId, childSessionId, mode} 对象既不是 SessionId 也不是地址对象。
+      // 子代理会话本身有 SessionId,地址对象由 sessions.subagentAddress(childId) 提供。
+      try {
+        const address = ctx.sessions?.subagentAddress?.(childId);
+        if (address !== undefined && address !== null) {
+          uiWorkspace.openSession(address);
           return;
-        } catch { /* 回退普通打开 */ }
-      }
+        }
+      } catch { /* 回退普通打开 */ }
     }
     try { uiWorkspace.openSession(childId); } catch { /* 忽略 */ }
   };

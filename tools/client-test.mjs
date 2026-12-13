@@ -145,7 +145,7 @@ async function boot(options = {}) {
   };
   const plugin = registration.factory(requireShim);
 
-  const captured = { tabBody: null, tabType: null, probe: null, jumps: [], retains: 0 };
+  const captured = { tabBody: null, tabType: null, probe: null, jumps: [], retains: 0, retainTarget: undefined, opens: [] };
   const fakeService = {
     tree: typeof options.tree === 'function' ? options.tree : () => Promise.resolve(ok(buildFixture())),
     lineage: () => Promise.resolve(ok({ complete: true, target: 's', nodes: [], edges: [] })),
@@ -178,16 +178,25 @@ async function boot(options = {}) {
     },
     sidebarRightTabs: { register: (def) => { captured.tabType = def; return () => {}; } },
     sidebarRight: { openTab: () => {} },
-    uiWorkspace: { openSession: () => {} },
+    uiWorkspace: { openSession: (target) => { captured.opens.push(target); } },
     sessions: {
-      retain: () => {
+      // DSH 0.3.0-rc.1 契约:retain(target: SessionId|SubagentAddress, {source}) →
+      // SessionReference.ready → SessionBinding.session(ISession).loadThrough(seq)
+      retain: (target, opts) => {
         captured.retains += 1;
+        captured.retainTarget = target;
         return {
-          ready: Promise.resolve(),
-          loadThrough: (seq) => { captured.jumps.push(seq); return Promise.resolve(); },
+          sessionId: target,
+          ready: Promise.resolve({
+            sessionId: target,
+            session: {
+              loadThrough: (seq) => { captured.jumps.push(seq); return Promise.resolve(); },
+            },
+          }),
           release: () => {},
         };
       },
+      subagentAddress: (id) => ({ parentSessionId: 'parent-fixture', childSessionId: id, mode: 'continuable' }),
     },
     effect: (fn) => { const r = fn(); return () => (typeof r === 'function' ? r() : undefined); },
     provide: () => {},
@@ -278,6 +287,8 @@ const run = async () => {
     const after = env.container.querySelectorAll('svg > g > g').length;
     check('点三角后展开该轮(行数增加)', after > before, `before=${before} after=${after}`);
     check('展开的同时触发跳转(loadThrough 被调用)', env.captured.jumps.length > 0, `实际 ${env.captured.jumps}`);
+    check('retain 的 target 是 SessionId 字符串(0.3.0-rc.1 契约,不再是 {sessionId})',
+      typeof env.captured.retainTarget === 'string', `实际 ${JSON.stringify(env.captured.retainTarget)}`);
     env.root.unmount();
   }
 

@@ -76,8 +76,16 @@
 
 ## 兼容性
 
-- `peerDependencies`：`@deepseek-ai/dsh: ">=0.2.0-rc.2 <0.3.0"`（声明为 optional peer，不会阻塞安装）；
+- `engines.dsh`：`"^0.3.0-rc.1"`（**0.3.0-rc.1 起 DSH 优先读 `engines.dsh`**，它才是安装/激活时的兼容判定依据）；
+  `engines.node`：`">=22"`。
+- `peerDependencies`：`@deepseek-ai/dsh: "^0.3.0-rc.1"`（保留为 optional peer：有 `engines.dsh` 时 peer 范围被忽略，
+  但仍写在 npm 元数据里避免误导；**旧的 `>=0.2.0-rc.2 <0.3.0` 明确排除 0.3.0，必须换掉**）。
   运行时不匹配时安装/激活会被 DSH 拦截（可用版本豁免强制放行，风险自负）。
+- **0.4.3 的验证基线 = DSH `0.3.0-rc.1`（Windows 桌面版）**：客户端 React 19 运行时（本插件源码已核对无
+  `ReactDOM.render`/`findDOMNode`/`defaultProps`/`string ref` 等已移除 API）、动态客户端插件包（10 个
+  `dsh.client` 依赖包在 0.3.0-rc.1 中均存在且同名）、右侧栏 keyed slot（`sidebar.right.pane.tab` /
+  `.title`、`sidebar.workspaces.session.menu.item` 的注册形状与 props 未变）。
+  下一步顺延时请从 0.3.0-rc.1 往后逐段读 `docs/upgrade-guide/README.md`。
 - **能力探测**：启动时探测 `sessionQuery` 依赖的方法、`tools`、`fs`；缺失或工具注册失败时
   **不再静默** —— 写入宿主日志，并在 GUI 顶部显示兼容性横幅，同时出现在客户端探针的
   `hostWarnings` 字段里。
@@ -98,7 +106,7 @@
 ```sh
 dsh plugin install dsh-plugin-mind-tree
 # 需要指定版本时(刚发版、想立刻拿到新版时尤其有用)
-dsh plugin install dsh-plugin-mind-tree@0.4.2
+dsh plugin install dsh-plugin-mind-tree@0.4.3
 ```
 
 或在 Harness 的「插件」面板里搜索 `dsh-plugin-mind-tree`。
@@ -108,7 +116,7 @@ npm 上的版本号不可变,不存在「同一地址内容变了、哈希对不
 > (供应链保护：发布时间太短的新版本会被解析器跳过)。实测:新版发布 7 小时后,`pnpm add dsh-plugin-mind-tree`
 > 仍解析到两天前的 0.3.0;加上 `--config.minimum-release-age=0`(或 `=1`)立刻解析到最新版。
 > 想马上用新版,按优先级:
-> 1. **显式指定版本**:`dsh plugin install dsh-plugin-mind-tree@0.4.2`;
+> 1. **显式指定版本**:`dsh plugin install dsh-plugin-mind-tree@0.4.3`;
 > 2. 直接用「方式一」的 `.tgz` 固定链接(不经过版本解析,永远是最新);
 > 3. 等冷却期过去(默认约一天)再裸名安装。
 
