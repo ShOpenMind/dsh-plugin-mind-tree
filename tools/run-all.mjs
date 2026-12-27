@@ -6,6 +6,13 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const here = dirname(fileURLToPath(import.meta.url));
+// 当依赖指向 app.asar 内的当前安装时,集成测试需用 Electron 的 ELECTRON_RUN_AS_NODE 运行
+// (系统 node 不识别 asar);与 tools/integration-test.mjs 的解析优先级保持一致。
+const resolvedNodeModules = process.env.DSH_DSH_NODE_MODULES
+  ?? (process.env.DSH_INSTALL_DIR ? join(process.env.DSH_INSTALL_DIR, '..', '..') : undefined);
+const asarNodeModules = resolvedNodeModules !== undefined && /\.asar(?:[\\/]|$)/i.test(resolvedNodeModules);
+const electronExe = process.env.DSH_NODE_EXECUTABLE;
+const useElectron = asarNodeModules && electronExe !== undefined && existsSync(electronExe) && !process.versions.electron;
 const suites = [
   { name: 'host', file: 'host-test.mjs', desc: '宿主分析引擎(合成/畸形事件、token 聚合、替换语义、工具契约)' },
   { name: 'reduce', file: 'reduce-test.mjs', desc: '过程信息削减层(四档策略、骨架保留、重新挂接)' },
@@ -25,7 +32,13 @@ for (const suite of suites) {
     continue;
   }
   const started = Date.now();
-  const run = spawnSync(process.execPath, [path], { stdio: 'inherit', cwd: join(here, '..') });
+  const runIntegration = suite.name === 'integration';
+  const childEnv = runIntegration && useElectron
+    ? { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_DSH_NODE_MODULES: resolvedNodeModules }
+    : process.env;
+  const run = spawnSync(runIntegration && useElectron ? electronExe : process.execPath, [path], {
+    stdio: 'inherit', cwd: join(here, '..'), env: childEnv,
+  });
   const ms = Date.now() - started;
   const ok = run.status === 0;
   if (!ok) failed += 1;

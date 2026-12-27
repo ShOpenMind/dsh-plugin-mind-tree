@@ -1,15 +1,33 @@
 // 真实运行时集成测试:使用 DSH 自带的 cordis 与 ToolRuntime(非 mock),
 // 验证 mind_tree 工具能被真实工具注册表接受、参数 Schema 可被模型消费。
 // 这同时充当"版本兼容性测试":接口一旦变化,本测试会立刻失败。
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
 // DSH 运行时依赖目录(用于真实运行时集成测试)。
-// 可用 DSH_DSH_NODE_MODULES 覆盖;默认取插件仓库同级的 asar-src 解包目录。
+// 解析优先级:DSH_DSH_NODE_MODULES > DSH_INSTALL_DIR 所在的当前安装 > 插件仓库同级的 asar-src 解包目录。
 const DSH_NODE_MODULES = process.env.DSH_DSH_NODE_MODULES
-  ?? join(import.meta.dirname, '..', '..', 'asar-src', 'dsh', 'node_modules');
+  ?? (process.env.DSH_INSTALL_DIR
+    ? join(process.env.DSH_INSTALL_DIR, '..', '..')
+    : join(import.meta.dirname, '..', '..', 'asar-src', 'dsh', 'node_modules'));
 const requireFrom = (pkg) => pathToFileURL(join(DSH_NODE_MODULES, '@deepseek-ai', pkg)).href;
+
+// 当前安装位于 app.asar 内:系统 node 的 fs/import 不识别 asar,需用 Electron 的
+// ELECTRON_RUN_AS_NODE 模式重新执行本脚本(与真实桌面运行时同一套 asar 读取逻辑)。
+if (/\.asar(?:[\\/]|$)/i.test(DSH_NODE_MODULES) && !process.versions.electron) {
+  const electron = process.env.DSH_NODE_EXECUTABLE;
+  if (electron && existsSync(electron)) {
+    const child = spawnSync(electron, [fileURLToPath(import.meta.url)], {
+      stdio: 'inherit',
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_DSH_NODE_MODULES: DSH_NODE_MODULES },
+    });
+    process.exit(child.status ?? 1);
+  }
+  console.log('[integration-test] 跳过:DSH 运行时位于 asar 内,需要 DSH_NODE_EXECUTABLE 以 ELECTRON_RUN_AS_NODE 运行(或由 tools/run-all.mjs 自动处理)');
+  process.exit(0);
+}
 
 let failures = 0;
 const check = (name, ok, detail = '') => {
@@ -19,8 +37,14 @@ const check = (name, ok, detail = '') => {
 
 const cordisPath = join(DSH_NODE_MODULES, '@deepseek-ai', 'cordis', 'lib', 'index.js');
 const toolsPath = join(DSH_NODE_MODULES, '@deepseek-ai', 'dsh-tools', 'lib', 'index.js');
+const nativeRegistryPath = join(DSH_NODE_MODULES, '@deepseek-ai', 'dsh-tool-registry-native', 'lib', 'index.js');
 if (!existsSync(cordisPath) || !existsSync(toolsPath)) {
-  console.log('[integration-test] 跳过:未找到 DSH 运行时依赖(需要 mindtree-dev/asar-src 已解包)');
+  console.log('[integration-test] 跳过:未找到 DSH 运行时依赖(设置 DSH_INSTALL_DIR 或 DSH_DSH_NODE_MODULES,或先解包 mindtree-dev/asar-src)');
+  process.exit(0);
+}
+// DSH 0.4 起 ctx.tools 只是路由层,必须装载 native 根注册表;旧 asar-src 夹具不再代表当前安装。
+if (!existsSync(nativeRegistryPath)) {
+  console.log('[integration-test] 跳过:当前 DSH 运行时缺少 dsh-tool-registry-native(0.4 起 ToolRuntime 需要原生根注册表)');
   process.exit(0);
 }
 
@@ -59,10 +83,18 @@ const sessionQuery = {
 
 // ---- 真实运行时装载 ----
 const root = new Context();
-// ToolRuntime 声明 inject=["systemPrompt"];此处用最小桩,只验证工具注册契约。
+// ToolRuntime 声明 inject=["systemPrompt"];此处用最小桩,只验证工具注册契约,
+// 并捕获 tools provider —— 0.4 起它才是"模型可见 schema 列表"的真实来源(旧的 tools.schemas() 已不存在)。
+const captured = { toolsProvider: undefined };
 const noop = () => () => {};
-root.provide('systemPrompt', new Proxy({}, { get: () => noop }));
+const systemPromptStub = new Proxy({
+  tools(provider) { captured.toolsProvider = provider; return () => {}; },
+}, { get(target, prop, receiver) { return Reflect.has(target, prop) ? Reflect.get(target, prop, receiver) : noop; } });
+root.provide('systemPrompt', systemPromptStub);
 await root.plugin(ToolRuntime);
+// 0.4 起必须装载 native 根注册表,ctx.tools.get()/getAll()/execute() 才有可路由的根。
+const nativeRegistry = await import(pathToFileURL(nativeRegistryPath).href);
+await root.plugin({ name: nativeRegistry.name, inject: nativeRegistry.inject, apply: nativeRegistry.apply });
 root.provide('sessionQuery', sessionQuery);
 const plugin = await import(pathToFileURL(join(import.meta.dirname, '..', 'lib', 'index.js')).href);
 await root.plugin({ name: plugin.name, inject: plugin.inject, apply: plugin.apply });
@@ -79,7 +111,7 @@ if (definition) {
     && Array.isArray(definition.parameters?.properties?.format?.enum), JSON.stringify(definition.parameters).slice(0, 160));
   check('description 非空', typeof definition.description === 'string' && definition.description.length > 20);
   check('output.render 存在', typeof definition.output?.render === 'function');
-  const schemas = tools.schemas?.() ?? [];
+  const schemas = captured.toolsProvider?.({ scope: undefined, toolStep: undefined })?.schemas ?? [];
   const visible = schemas.find((s) => s.name === 'mind_tree');
   check('工具出现在模型可见的 schema 列表', visible !== undefined, `可见工具: ${schemas.map((s) => s.name).join(',')}`);
   check('模型可见 schema 含参数属性', visible?.parameters?.properties?.writeTo !== undefined);

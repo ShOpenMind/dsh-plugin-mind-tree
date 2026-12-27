@@ -422,7 +422,8 @@ function acquireNamespace(ctx, abort) {
     if (abort.signal.aborted) { cancelled(); return; }
     abort.signal.addEventListener('abort', cancelled, { once: true });
     try {
-      fiber = ctx.inject([`remote.${NAMESPACE}`], (scope) => {
+      // DSH 0.4.0:关联服务键一律用冒号分隔(remote:<namespace>),`remote.<ns>` 只保留给属性访问。
+      fiber = ctx.inject([`remote:${NAMESPACE}`], (scope) => {
         if (disposed || abort.signal.aborted) return;
         if (settled) return;
         settled = true;
@@ -1224,7 +1225,12 @@ function useService(ctx, signal, nonce = 0) {
   return { service, failed, setFailed };
 }
 
-function MindTreeBodyInner({ ctx, sessionId, signal, uiWorkspace }) {
+function MindTreeBodyInner(props) {
+  const { ctx, sessionId, uiWorkspace } = props;
+  // DSH 0.4.0:侧栏页签不再把 signal 作为扁平 owner prop 传入,改经框架注入的
+  // useTabInfo().tab.signal 提供;保留旧版扁平 signal 作为回退(0.3.x 与测试夹具)。
+  const tabInfo = typeof props.useTabInfo === 'function' ? props.useTabInfo() : undefined;
+  const signal = tabInfo?.tab?.signal ?? props.signal;
   const [language, setLanguage] = React.useState(currentLanguage);
   const [tick, setTick] = React.useState(0);
   React.useEffect(() => {

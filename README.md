@@ -76,16 +76,25 @@
 
 ## 兼容性
 
-- `engines.dsh`：`"^0.3.0-rc.1"`（**0.3.0-rc.1 起 DSH 优先读 `engines.dsh`**，它才是安装/激活时的兼容判定依据）；
+- `engines.dsh`：`"^0.4.0-rc.1"`（**0.3.0-rc.1 起 DSH 优先读 `engines.dsh`**，它才是安装/激活时的兼容判定依据）；
   `engines.node`：`">=22"`。
-- `peerDependencies`：`@deepseek-ai/dsh: "^0.3.0-rc.1"`（保留为 optional peer：有 `engines.dsh` 时 peer 范围被忽略，
-  但仍写在 npm 元数据里避免误导；**旧的 `>=0.2.0-rc.2 <0.3.0` 明确排除 0.3.0，必须换掉**）。
+- `peerDependencies`：`@deepseek-ai/dsh: "^0.4.0-rc.1"`（保留为 optional peer：有 `engines.dsh` 时 peer 范围被忽略，
+  但仍写在 npm 元数据里避免误导；**旧的 `>=0.2.0-rc.2 <0.3.0` 明确排除 0.3.0、`^0.3.0-rc.1` 明确排除 0.4.0，必须换掉**）。
   运行时不匹配时安装/激活会被 DSH 拦截（可用版本豁免强制放行，风险自负）。
-- **0.4.3 的验证基线 = DSH `0.3.0-rc.1`（Windows 桌面版）**：客户端 React 19 运行时（本插件源码已核对无
-  `ReactDOM.render`/`findDOMNode`/`defaultProps`/`string ref` 等已移除 API）、动态客户端插件包（10 个
-  `dsh.client` 依赖包在 0.3.0-rc.1 中均存在且同名）、右侧栏 keyed slot（`sidebar.right.pane.tab` /
-  `.title`、`sidebar.workspaces.session.menu.item` 的注册形状与 props 未变）。
-  下一步顺延时请从 0.3.0-rc.1 往后逐段读 `docs/upgrade-guide/README.md`。
+- **0.4.4 的验证基线 = DSH `0.4.0-rc.1`（Windows 桌面版）**：按 `docs/upgrade-guide/` 逐段核对并适配 0.4.0-rc.1——
+  - 远程关联服务键 `remote.<namespace>` → `remote:<namespace>`（`src/client.js` 的 `ctx.inject` 键已改为 `remote:${NAMESPACE}`；
+    `scope.remote[NAMESPACE]` 属性访问不变；`ctx.on('session/event', …, { global: true })` 的选项对象形式仍合法）；
+  - 侧栏页签正文不再把 `signal` 作为扁平 owner prop 传入，改由框架注入的 `useTabInfo().tab.signal` 提供
+    （`MindTreeBodyInner` 已改用它，并保留旧版扁平 `signal` 作为回退）；
+  - `ctx.tools` 变为路由层：真实运行时需装载 `dsh-tool-registry-native` 根注册表后 `get()`/`getAll()`/执行才可用，
+    模型可见 schema 由 `systemPrompt.tools` provider 投影（0.4 已无 `tools.schemas()`）；`mind_tree` 的注册与
+    `output.render` 契约未变；
+  - `sessionQuery`（`readSession`/`traceSession`/`readEvent`/`filterSessions`/`readTitle`/`readTitleSnapshots`）、
+    `sessions.retain`/`subagentAddress`、`uiWorkspace.openSession`、`sidebarRightTabs.register`、
+    `sidebarRight.openTab`、`MenuItemButton`、`cordisInspect` 探针等调用参数与返回结构均未变；
+  - 集成测试夹具 `tools/integration-test.mjs` 自动使用当前安装（`DSH_INSTALL_DIR`/`DSH_DSH_NODE_MODULES`），
+    当依赖位于 `app.asar` 内时自动以 Electron 的 `ELECTRON_RUN_AS_NODE` 运行；`tools/run-all.mjs` 同步适配。
+  下一步顺延时请从 0.4.0-rc.1 往后逐段读 `docs/upgrade-guide/README.md`。
 - **能力探测**：启动时探测 `sessionQuery` 依赖的方法、`tools`、`fs`；缺失或工具注册失败时
   **不再静默** —— 写入宿主日志，并在 GUI 顶部显示兼容性横幅，同时出现在客户端探针的
   `hostWarnings` 字段里。
@@ -106,7 +115,7 @@
 ```sh
 dsh plugin install dsh-plugin-mind-tree
 # 需要指定版本时(刚发版、想立刻拿到新版时尤其有用)
-dsh plugin install dsh-plugin-mind-tree@0.4.3
+dsh plugin install dsh-plugin-mind-tree@0.4.4
 ```
 
 或在 Harness 的「插件」面板里搜索 `dsh-plugin-mind-tree`。
@@ -116,7 +125,7 @@ npm 上的版本号不可变,不存在「同一地址内容变了、哈希对不
 > (供应链保护：发布时间太短的新版本会被解析器跳过)。实测:新版发布 7 小时后,`pnpm add dsh-plugin-mind-tree`
 > 仍解析到两天前的 0.3.0;加上 `--config.minimum-release-age=0`(或 `=1`)立刻解析到最新版。
 > 想马上用新版,按优先级:
-> 1. **显式指定版本**:`dsh plugin install dsh-plugin-mind-tree@0.4.3`;
+> 1. **显式指定版本**:`dsh plugin install dsh-plugin-mind-tree@0.4.4`;
 > 2. 直接用「方式一」的 `.tgz` 固定链接(不经过版本解析,永远是最新);
 > 3. 等冷却期过去(默认约一天)再裸名安装。
 
@@ -256,7 +265,10 @@ pnpm run test:host     # 只跑某套:host / reduce / client / mount / render / 
 - `reduce-test`：四档削减策略、骨架保留、边重建、边界情形；
 - `client-test`：完整挂载后的交互（渲染/跳转/搜索/导出/错误路径/四档切换、选中态对比度规则、真实 Mermaid 解析校验）；
 - `integration-test`：**真实 cordis + 真实 ToolRuntime**（验证工具注册契约，跨版本升级的第一道防线）。
-  需要 DSH 解包目录，默认取 `../asar-src/dsh/node_modules`，可用 `DSH_DSH_NODE_MODULES` 覆盖；缺失时自动跳过。
+  需要可访问的 DSH 运行时：优先用 `DSH_DSH_NODE_MODULES`，否则取 `DSH_INSTALL_DIR` 指向的当前安装，
+  最后才回退到 `../asar-src/dsh/node_modules`；依赖位于 `app.asar` 内时自动改用 Electron 的
+  `ELECTRON_RUN_AS_NODE` 运行（`tools/run-all.mjs` 同理），缺失时自动跳过。DSH 0.4 起测试还会装载
+  `dsh-tool-registry-native` 根注册表，并从 `systemPrompt` 的 tools provider 校验模型可见 schema。
 - `verify` / `export-real` / `level-report`：针对**真实会话日志**的本地诊断，会话目录默认
   `~/.dsh/sessions`，可用 `DSH_SESSIONS_DIR` 覆盖，输出目录用 `DSH_MIND_TREE_OUT` 覆盖。
 
